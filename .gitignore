@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.env
+/data/
+**/garmin_tokens/
+**/garmin_tokens.json
+**/imports.json
