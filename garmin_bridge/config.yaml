@@ -1,7 +1,7 @@
 name: Garmin Training Bridge
-version: '0.2.0'
+version: '0.3.0'
 slug: garmin_training_bridge
-description: Radtrainings importieren, Kalender anpassen und Garmin-Trainingsdaten exportieren.
+description: Rad- und Lauftrainings importieren, Kalender anpassen und sportartenübergreifend exportieren.
 arch:
   - amd64
   - aarch64

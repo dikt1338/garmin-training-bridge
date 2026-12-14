@@ -16,6 +16,18 @@ def positive(value):
     return None
 
 
+def sport_key(w,row=None):
+    row=row or {}
+    s=w.get('sportType') or row.get('sportType') or w.get('sportTypeKey') or row.get('sportTypeKey')
+    if isinstance(s,dict): return s.get('sportTypeKey')
+    if isinstance(s,str): return s
+    segments=w.get('workoutSegments') or []
+    if segments and isinstance(segments[0],dict):
+        t=segments[0].get('sportType') or {}
+        if isinstance(t,dict): return t.get('sportTypeKey')
+    return None
+
+
 def normalize(row):
     if not isinstance(row, dict):
         raise ValueError('Unbekannter Garmin-Kalendereintrag.')
@@ -30,7 +42,8 @@ def normalize(row):
                     ('trainingPlanId','fbtAdaptivePlanId','adaptiveTrainingPlanId','tpType','trainingPlanType'))
     return {'schedule_id':sid,'workout_id':wid,'date':day,
             'name':w.get('workoutName') or row.get('workoutName') or row.get('title') or 'Workout',
-            'protected':bool(protected),'duration_seconds':w.get('estimatedDurationInSecs'),
+            'protected':bool(protected),'sport':sport_key(w,row),
+            'duration_seconds':w.get('estimatedDurationInSecs') or row.get('estimatedDurationInSecs'),
             'steps':w.get('workoutSegments')}
 
 
@@ -61,26 +74,32 @@ def calendar_export(client, ledger, today=None, days=HORIZON):
     rows = read_calendar(client,start,end)
     errors = {}
     details = {}
+    limited=False
     for item in rows:
         item['managed'] = bool(item['schedule_id'] and not item['protected'] and
             item['date'] > start and owner_entry(ledger,item['workout_id'],item['date']) and
             sum(x['workout_id']==item['workout_id'] and x['date']==item['date'] for x in rows)==1)
-        if item['managed'] and not item['steps']:
-            wid = item['workout_id']
-            if wid not in details:
+        wid=item['workout_id']
+        if wid and (not item['steps'] or not item['sport'] or not item['duration_seconds']):
+            if wid not in details and not limited:
                 try:
                     w=client.get_workout_by_id(wid)
-                    details[wid] = (w.get('estimatedDurationInSecs'),w.get('workoutSegments'))
+                    if not isinstance(w,dict): raise ValueError('Unbekanntes Workoutformat.')
+                    details[wid]=w
                 except Exception as exc:
-                    errors[str(wid)] = type(exc).__name__
-                    if 'TooManyRequests' in type(exc).__name__:
-                        break
-                    details[wid] = (None,None)
-            item['duration_seconds'],item['steps'] = details[wid]
-    for item in rows:
-        item.setdefault('managed',False)
-        if not item['managed']:
+                    errors[str(wid)]=type(exc).__name__
+                    details[wid]={}
+                    limited='TooManyRequests' in type(exc).__name__
+            w=details.get(wid,{})
+            item['sport']=item['sport'] or sport_key(w)
+            item['duration_seconds']=item['duration_seconds'] or w.get('estimatedDurationInSecs')
+            item['steps']=item['steps'] or w.get('workoutSegments')
+        if not item['steps']:
             item['steps']=None
+            item['details_available']=False
+        else:
+            item['details_available']=True
+    if limited: errors['remaining']='Rate limit; nicht alle Workoutdetails verfügbar.'
     return {'start':start,'end':end,'entries':rows,'errors':errors}
 
 
@@ -166,9 +185,7 @@ def preflight(client, changes, ledger, today=None):
             if old and (old.get('state')!='created' or old.get('dates',{}).get(w['date']) or
                         any(x['workout_id']==old.get('id') and x['date']==w['date'] for x in rows)):
                 raise ValueError('Workoutinhalt am Datum bereits vorhanden oder Import unklar. Eindeutigen neuen Namen verwenden.')
-            steptext='; '.join(f"{s['seconds']} s: {s['watts'][0]}–{s['watts'][1]} W" if s['watts'] else
-                               f"{s['seconds']} s: frei" for s in w['steps'])
-            new=f"{w['date']} · {w['name']} · {sum(s['seconds'] for s in w['steps'])//60} min | {steptext}"
+            new=f"{w['date']} · {w['name']} · {sum(s['seconds'] for s in w['steps'])//60} min"
             label=(label+' → '+new) if op=='replace' else new
         labels.append(label)
     return labels

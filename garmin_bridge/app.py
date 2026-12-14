@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 from bridge import validate_plan, import_plan, export_data
 from calendar_bridge import validate_changes, calendar_export, preflight, apply_changes
+from ui import CSS, workout_card, change_card
 
 DATA = Path(os.environ.get('BRIDGE_DATA','/data'))
 TOKENS = DATA / 'garmin_tokens'
@@ -70,18 +71,25 @@ def page(message='', detail=''):
     login = form('logout','<button class="secondary">Lokal abmelden</button>') if connected else form('login','<label>E-Mail<input type="email" name="email" required autocomplete="username"></label><label>Passwort<input type="password" name="password" required autocomplete="current-password"></label><button>Anmelden</button>')
     if mfa_pending:
         login += form('mfa','<label>Garmin-Sicherheitscode<input name="code" required inputmode="numeric" autocomplete="one-time-code"></label><button>Bestätigen</button>')
-    return f'''<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Garmin Training Bridge</title><style>
-:root{{color-scheme:light dark;font-family:system-ui,sans-serif}}body{{margin:0;background:Canvas;color:CanvasText}}main{{max-width:760px;margin:auto;padding:20px}}h1{{font-size:1.55rem;margin:0}}h2{{font-size:1.1rem;margin-top:0}}p{{line-height:1.5}}section{{border:1px solid #8885;border-radius:12px;padding:18px;margin:16px 0}}label{{display:block;margin:10px 0}}input{{display:block;box-sizing:border-box;width:100%;margin-top:5px;padding:10px;border:1px solid #888;border-radius:6px;background:Field;color:FieldText}}input[type=checkbox]{{display:inline;width:auto}}button{{background:#1476a8;color:white;border:0;border-radius:6px;font-weight:600;padding:11px 16px;cursor:pointer;margin-top:8px}}button.secondary{{background:#626b73}}a{{color:inherit}}small{{opacity:.75}}.status{{margin-top:14px;white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #1476a8;padding:12px}}table{{width:100%;border-collapse:collapse;font-size:.9rem}}td,th{{padding:8px 4px;border-bottom:1px solid #8885;text-align:left}}details{{margin-top:8px}}code{{overflow-wrap:anywhere}}</style></head><body><main><h1>Garmin Training Bridge</h1><p><small>Home Assistant · Version 0.2.0 · Lokaler Import / Export</small></p>
-{f'<div class="status">{escape(message)}</div>' if message else ''}{detail}
-<section><h2>1. Garmin-Konto</h2><p>{'Lokale Sitzung vorhanden (Verbindung beim nächsten Zugriff geprüft).' if connected else 'Nicht angemeldet.'}</p>{login}{form('check','<button class="secondary">Verbindung testen</button>') if connected else ''}</section>
-<section><h2>2. Trainingsplan importieren</h2><p>JSON-Datei auswählen, prüfen und anschließend ausdrücklich nach Garmin übertragen. Ein Datum ist optional.</p>{form('preview','<label>Trainingsdatei<input type="file" name="file" accept=".json,application/json" required></label><button>Vorschau</button>',True)}<p><a href="example">Beispieldatei herunterladen</a></p></section>
-<section><h2>3. Kalender ändern (nur Bridge-Workouts)</h2><p>Änderungsdatei (Schema 2) hochladen. Vorschau und Bestätigung erforderlich; nur zukünftige, eindeutig zugeordnete Termine.</p>{form('change_preview','<label>Änderungsdatei<input type="file" name="file" accept=".json,application/json" required></label><button>Änderungen prüfen</button>',True)}{form('calendar_export','<button class="secondary">Kalender separat exportieren (90 Tage)</button>')}</section>
-<section><h2>4. Trainingsdaten exportieren</h2><p>Aktivitäten, Belastung, HRV, Leistungskurve, VO₂max, Leistungszonen und Erholungsmetriken als JSON. Enthält persönliche Gesundheitsdaten; vor dem Teilen prüfen.</p>{form('export',f'<label>Von<input type="date" name="start" value="{today-timedelta(days=55)}" required></label><label>Bis<input type="date" name="end" value="{today}" required></label><button>JSON herunterladen</button>')}</section>
-<section><h2>Importprotokoll</h2><p>Bereits bestätigte Importe werden nicht erneut gesendet. Unklare Schreibvorgänge nach einem Fehler müssen in Garmin geprüft werden.</p><a href="ledger">Lokales Importprotokoll herunterladen</a></section><small>Inoffizielle Garmin-Schnittstelle. Keine automatische Übertragung an ChatGPT. Kein öffentlicher Port.</small></main></body></html>'''
+    status='Sitzung vorhanden' if connected else 'Nicht angemeldet'
+    account=form('check','<button class="secondary">Verbindung testen</button>') if connected else ''
+    return f'''<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Garmin Training Bridge</title><style>{CSS}</style></head><body><main>
+<header><div><h1>Garmin Training Bridge</h1><small>Home Assistant · 0.3.0</small></div><span class="pill">{status}</span></header>
+<nav aria-label="Navigation"><a href="#import">Import</a><a href="#export">Export</a><a href="#konto">Konto &amp; Protokoll</a></nav>
+{f'<div class="status" role="status">{escape(message)}</div>' if message else ''}{detail}
+<section id="import"><h2>Training importieren</h2><p class="muted">Neue Trainings und Kalenderänderungen. Die Datei wird automatisch erkannt und vor dem Schreiben angezeigt.</p>{form('preview','<label>JSON-Datei<input type="file" name="file" accept=".json,application/json" required></label><button>Vorschau öffnen</button>',True)}<div class="actions"><a href="example">Beispiel Rad</a><a href="example-run">Beispiel Lauf</a></div></section>
+<section id="export"><h2>Trainingsdaten exportieren</h2><p class="muted">Absolvierte Aktivitäten aller Sportarten, Belastung, Erholung und geplante Trainings der nächsten 90 Tage.</p>{form('export',f'<div class="grid"><label>Von<input type="date" name="start" value="{today-timedelta(days=55)}" required></label><label>Bis<input type="date" name="end" value="{today}" required></label></div><button>Trainingsdaten herunterladen</button>')}{form('calendar_export','<button class="secondary">Nur Kalender herunterladen</button>')}<small>Die Dateien können persönliche Gesundheits- und Kontodaten enthalten.</small></section>
+<section id="konto"><h2>Konto &amp; Protokoll</h2><p class="muted">{status}. Verbindung wird bei Zugriff geprüft.</p><div class="actions">{account}{login}</div><details><summary>Importprotokoll &amp; Sicherheit</summary><p>Unklare Schreibvorgänge zuerst in Garmin prüfen. Keine automatische Wiederholung.</p><a href="ledger">Importprotokoll herunterladen</a></details></section>
+<div class="foot">Inoffizielle Garmin-Schnittstelle · Nur lokal über Home Assistant · Keine automatische Übertragung an ChatGPT</div></main></body></html>'''
+
 
 
 def example():
     return {'schema_version':1,'workouts':[{'name':'TEST – 10 min locker','date':None,'description':'Nur Funktionstest, nicht als Trainingsvorgabe.', 'steps':[{'kind':'warmup','seconds':180,'watts':[100,130]},{'kind':'interval','seconds':300,'watts':[140,160]},{'kind':'cooldown','seconds':120,'watts':[90,120]}]}]}
+
+
+def example_run():
+    return {'schema_version':1,'workouts':[{'name':'TEST – Lauf 45 min GA1','sport':'running','date':None,'description':'Beispiel ohne Kalendertermin.','steps':[{'kind':'warmup','seconds':600},{'kind':'interval','seconds':1500,'hr_zone':2},{'kind':'cooldown','seconds':600}]}]}
 
 
 def parse_form(content_type, raw):
@@ -133,6 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         path=urlsplit(self.path).path.rstrip('/')
         if path == '': self.reply(page())
         elif path == '/example': self.json_download(example(),'test-workout.json')
+        elif path == '/example-run': self.json_download(example_run(),'test-run.json')
         elif path == '/ledger': self.json_download(read_ledger(),'import-log.json')
         else: self.send_error(404)
 
@@ -176,18 +185,26 @@ class Handler(BaseHTTPRequestHandler):
             elif action=='check':
                 garmin().get_training_status(date.today().isoformat())
                 self.reply(page('Garmin-Verbindung erfolgreich geprüft.'))
-            elif action=='preview':
+            elif action in ('preview','change_preview'):
                 preview=None
-                items=validate_plan(json.loads(fields['file'].decode('utf-8-sig')))
+                data=json.loads(fields['file'].decode('utf-8-sig'))
                 nonce=secrets.token_urlsafe(24)
-                preview=(nonce,items,time.monotonic(),'import')
-                rows=''
-                for w in items:
-                    duration=sum(s['seconds'] for s in w['steps'])
-                    steptext='; '.join(f"{s['seconds']} s: {s['watts'][0]}–{s['watts'][1]} W" if s['watts'] is not None else f"{s['seconds']} s: frei" for s in w['steps'])
-                    rows+=f"<tr><td>{escape(w['date'] or 'Bibliothek')}</td><td>{escape(w['name'])}<details><summary>Schritte</summary>{escape(steptext)}</details></td><td>{duration//60}:{duration%60:02d} min</td></tr>"
-                detail='<section><h2>Importvorschau</h2><table><tr><th>Datum</th><th>Workout</th><th>Dauer</th></tr>'+rows+'</table>'+form('commit',f'<input type="hidden" name="nonce" value="{nonce}"><label><input type="checkbox" name="confirm" value="yes" required> Diese Trainings in Garmin anlegen und gegebenenfalls terminieren.</label><button>Verbindlich importieren</button>')+'</section>'
-                self.reply(page(f'{len(items)} Workouts geprüft. Noch nichts übertragen.',detail))
+                if isinstance(data,dict) and data.get('schema_version')==2:
+                    items=validate_changes(data)
+                    labels=preflight(garmin(),items,read_ledger())
+                    preview=(nonce,items,time.monotonic(),'change')
+                    cards=''.join(change_card(c,label) for c,label in zip(items,labels))
+                    endpoint='change_commit'
+                    title='Kalenderänderungen'
+                else:
+                    items=validate_plan(data)
+                    preview=(nonce,items,time.monotonic(),'import')
+                    cards=''.join(workout_card(w) for w in items)
+                    endpoint='commit'
+                    title='Neue Trainings'
+                confirm=form(endpoint,f'<div class="confirm"><input type="hidden" name="nonce" value="{nonce}"><label><input type="checkbox" name="confirm" value="yes" required> Angezeigte Änderungen verbindlich nach Garmin übertragen.</label><button>Übernehmen</button></div>')
+                detail=f'<section aria-label="Vorschau"><h2>{title} · {len(items)}</h2><p class="muted">Vorschau – noch nichts übertragen.</p>{cards}{confirm}</section>'
+                self.reply(page('',detail))
             elif action=='commit':
                 if preview is None or preview[3]!='import' or time.monotonic()-preview[2]>900 or fields.get('nonce')!=preview[0] or fields.get('confirm')!='yes':
                     raise ValueError('Vorschau abgelaufen oder nicht bestätigt.')
@@ -195,15 +212,6 @@ class Handler(BaseHTTPRequestHandler):
                 ledger=read_ledger()
                 result=import_plan(g,items,ledger,lambda:save_ledger(ledger))
                 self.reply(page('\n'.join(result)))
-            elif action=='change_preview':
-                preview=None
-                changes=validate_changes(json.loads(fields['file'].decode('utf-8-sig')))
-                labels=preflight(garmin(),changes,read_ledger())
-                nonce=secrets.token_urlsafe(24)
-                preview=(nonce,changes,time.monotonic(),'change')
-                rows=''.join(f"<tr><td>{escape(c['op'])}</td><td>{escape(label)}</td></tr>" for c,label in zip(changes,labels))
-                detail='<section><h2>Änderungsvorschau</h2><table><tr><th>Aktion</th><th>Termin / Workout</th></tr>'+rows+'</table>'+form('change_commit',f'<input type="hidden" name="nonce" value="{nonce}"><label><input type="checkbox" name="confirm" value="yes" required> Diese Kalenderänderungen verbindlich durchführen.</label><button>Änderungen übernehmen</button>')+'</section>'
-                self.reply(page(f'{len(changes)} Änderungen geprüft. Noch nichts geschrieben.',detail))
             elif action=='change_commit':
                 if preview is None or preview[3]!='change' or time.monotonic()-preview[2]>900 or fields.get('nonce')!=preview[0] or fields.get('confirm')!='yes':
                     raise ValueError('Vorschau abgelaufen oder nicht bestätigt.')
@@ -225,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
             else: self.send_error(404)
         except (ValueError, KeyError, UnicodeError) as exc:
             if isinstance(exc, json.JSONDecodeError): msg='Ungültige JSON-Datei.'
-            elif action_safe(self.path) in ('change_preview','change_commit','calendar_export') and type(exc) is ValueError: msg='Kalenderänderung abgelehnt: '+str(exc)
+            elif action_safe(self.path) in ('preview','change_preview','change_commit','calendar_export') and type(exc) is ValueError: msg='Kalenderänderung abgelehnt: '+str(exc)
             elif action_safe(self.path) in ('preview','export','commit') and isinstance(exc,ValueError) and type(exc) is ValueError: msg='Eingabe oder Verbindung ungültig. Datum, Dateiformat und Anmeldung prüfen.'
             else: msg='Eingabe oder Anmeldung fehlgeschlagen. Bitte prüfen.'
             self.reply(page(msg),400)

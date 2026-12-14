@@ -29,6 +29,9 @@ def validate_plan(data):
         name = w.get('name')
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60:
             raise ValueError(f'Workout {i}: Name (1–60 Zeichen) erforderlich.')
+        sport = w.get('sport','cycling')
+        if sport not in ('cycling','running'):
+            raise ValueError('Sportart: cycling oder running erforderlich.')
         day = w.get('date')
         if day is not None:
             parse_date(day)
@@ -42,8 +45,8 @@ def validate_plan(data):
         for s in steps:
             if not isinstance(s, dict):
                 raise ValueError('Schritt muss ein Objekt sein.')
-            if set(s) - {'seconds','watts','kind'}:
-                raise ValueError('Unbekannte Schrittfelder: nur seconds, watts, kind erlaubt.')
+            if set(s) - {'seconds','watts','kind','heart_rate','hr_zone','pace'}:
+                raise ValueError('Unbekannte Schrittfelder.')
             seconds = integer(s.get('seconds'), 1, 43200, 'Dauer in Sekunden')
             kind = s.get('kind', 'interval')
             if kind not in ('warmup','interval','recovery','cooldown'):
@@ -55,10 +58,27 @@ def validate_plan(data):
                 low, high = (integer(x, 0, 2000, 'Watt') for x in watts)
                 if low > high:
                     raise ValueError('Wattbereich ist vertauscht.')
-            normalized.append({'seconds': seconds, 'watts': watts, 'kind': kind})
+            targets = [k for k in ('watts','heart_rate','hr_zone','pace') if s.get(k) is not None]
+            if len(targets)>1:
+                raise ValueError('Pro Schritt nur ein Zieltyp.')
+            step={'seconds':seconds,'watts':watts,'kind':kind}
+            for field,lo,hi in (('heart_rate',30,250),('pace',120,1800)):
+                value=s.get(field)
+                if value is not None:
+                    if not isinstance(value,list) or len(value)!=2:
+                        raise ValueError(field+': [Minimum, Maximum] erforderlich.')
+                    a,b=(integer(x,lo,hi,field) for x in value)
+                    if a>b:
+                        raise ValueError(field+': Bereich vertauscht.')
+                    step[field]=[a,b]
+            if s.get('hr_zone') is not None:
+                step['hr_zone']=integer(s['hr_zone'],1,5,'HF-Zone')
+            normalized.append(step)
         if sum(s['seconds'] for s in normalized) > 43200:
             raise ValueError('Workout maximal 12 Stunden.')
-        result.append({'name':name.strip(), 'date':day, 'description':desc, 'steps':normalized})
+        item={'name':name.strip(), 'date':day, 'description':desc, 'steps':normalized}
+        if sport!='cycling': item['sport']=sport
+        result.append(item)
     return result
 
 
@@ -68,26 +88,34 @@ def workout_key(w):
 
 
 def build_workout(w):
-    from garminconnect.workout import (CyclingWorkout, WorkoutSegment, CustomPowerTarget,
-        create_interval_step, create_targeted_interval_step)
+    from garminconnect.workout import (CyclingWorkout, RunningWorkout, WorkoutSegment, CustomPowerTarget,
+        CustomHeartRateTarget, HeartRateZoneTarget, PaceTarget, create_targeted_interval_step)
     steps = []
     # Use the library's verified time-based helpers. Set step type for Garmin UI.
     types = {'warmup': (1,'warmup'), 'interval':(3,'interval'),
              'recovery':(4,'recovery'), 'cooldown':(2,'cooldown')}
     for i, s in enumerate(w['steps'], 1):
-        if s['watts'] is None:
-            step = create_interval_step(duration_seconds=s['seconds'], step_order=i)
-        else:
-            step = create_targeted_interval_step(duration_seconds=s['seconds'], step_order=i,
-                target=CustomPowerTarget(lower_limit=s['watts'][0], upper_limit=s['watts'][1]))
+        target=None
+        if s.get('watts') is not None:
+            target=CustomPowerTarget(lower_limit=s['watts'][0],upper_limit=s['watts'][1])
+        elif s.get('heart_rate') is not None:
+            target=CustomHeartRateTarget(lower_limit=s['heart_rate'][0],upper_limit=s['heart_rate'][1])
+        elif s.get('hr_zone') is not None:
+            target=HeartRateZoneTarget(zone_number=s['hr_zone'])
+        elif s.get('pace') is not None:
+            fast,slow=s['pace']
+            target=PaceTarget(lower_limit=1000/slow,upper_limit=1000/fast)
+        step=create_targeted_interval_step(duration_seconds=s['seconds'],step_order=i,target=target)
         if s['kind'] != 'interval':
             sid, key = types[s['kind']]
             step.stepType = {'stepTypeId':sid,'stepTypeKey':key,'displayOrder':sid}
         steps.append(step)
-    return CyclingWorkout(workoutName=w['name'], description=w['description'],
+    sport=w.get('sport','cycling')
+    model=RunningWorkout if sport=='running' else CyclingWorkout
+    return model(workoutName=w['name'], description=w['description'],
         estimatedDurationInSecs=sum(s['seconds'] for s in w['steps']),
         workoutSegments=[WorkoutSegment(segmentOrder=1,
-            sportType={'sportTypeId':2,'sportTypeKey':'cycling'},workoutSteps=steps)])
+            sportType={'sportTypeId':1 if sport=='running' else 2,'sportTypeKey':sport},workoutSteps=steps)])
 
 
 def import_plan(client, items, ledger, save, builder=build_workout):
@@ -107,7 +135,8 @@ def import_plan(client, items, ledger, save, builder=build_workout):
             ledger[key] = entry
             save()
             try:
-                response = client.upload_cycling_workout(payload)
+                response = (client.upload_running_workout(payload) if w.get('sport')=='running'
+                            else client.upload_cycling_workout(payload))
                 entry['id'] = int(response['workoutId'])
                 entry['state'] = 'created'
                 save()
@@ -144,7 +173,7 @@ def import_plan(client, items, ledger, save, builder=build_workout):
 # Restrict activity exports to training metrics, not GPS/routes or activity names.
 ACTIVITY_FIELDS = ('activityId','startTimeLocal','activityType','duration','movingDuration',
     'distance','elevationGain','averageHR','maxHR','averagePower','maxPower','normPower',
-    'averageBikingCadenceInRevPerMinute','averageSpeed','maxSpeed','calories',
+    'averageBikingCadenceInRevPerMinute','averageRunningCadenceInStepsPerMinute','maxRunningCadenceInStepsPerMinute','averageStrideLength','averageSpeed','maxSpeed','calories',
     'aerobicTrainingEffect','anaerobicTrainingEffect','activityTrainingLoad',
     'trainingStressScore','intensityFactor','vO2MaxValue','avgPower','normalizedPower')
 

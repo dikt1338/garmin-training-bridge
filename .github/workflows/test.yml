@@ -10,7 +10,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - run: pip install -r garmin_bridge/requirements.txt
       - run: python -m compileall -q garmin_bridge
       - run: python -m unittest discover -s garmin_bridge -v
       - run: docker build -t garmin-bridge-test garmin_bridge
-      - run: docker run --rm garmin-bridge-test python -c "import app, calendar_bridge; print('imports OK')"
+      - run: docker run --rm garmin-bridge-test python -c "import app, calendar_bridge, ui; print('imports OK')"
