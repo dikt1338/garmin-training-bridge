@@ -8,7 +8,7 @@ App für Home Assistant OS. Ingress-Weboberfläche mit Garmin-Login inklusive MF
 2. Mit Garmin anmelden; ggf. Sicherheitscode eingeben. Das Passwort wird nicht dauerhaft gespeichert. Die Garmin-Bibliothek speichert lokale Sitzungstokens unter /data/garmin_tokens (vertraulich; auch in Backups).
 3. Verbindung testen. Beispieldatei laden und wieder hochladen. Vorschau prüfen und bestätigen. Das Beispiel wird nur in der Trainingsbibliothek angelegt, nicht im Kalender.
 4. Garmin Connect prüfen und Edge synchronisieren. Anschließend echte Trainingspläne importieren.
-5. Exportzeitraum wählen und JSON herunterladen. Die Datei enthält persönliche Trainings-/Gesundheitsdaten; vor Weitergabe prüfen. Aktivitäten werden ohne GPS-Routen und Namen exportiert, andere Garmin-Metriken werden weitgehend unverändert übernommen und können Kontokennungen enthalten. Teilergebnisse sind möglich (errors).
+5. Exportzeitraum wählen und JSON herunterladen. Die Datei enthält persönliche Trainings-/Gesundheitsdaten; vor Weitergabe prüfen. Aktivitäten werden ohne GPS-Routen und Namen exportiert; ab 0.3.1 sind persönliche Aktivitätsnotizen enthalten, andere Garmin-Metriken werden weitgehend unverändert übernommen und können Kontokennungen enthalten. Teilergebnisse sind möglich (errors).
 
 ## Trainingsplanformat
 
@@ -45,3 +45,19 @@ Ein gemeinsamer Import für Schema 1 und 2, automatische Erkennung, grafische Vo
 ```
 
 Kalenderexport der kommenden 90 Tage umfasst auch nicht verwaltete Workouts und adaptive Pläne, soweit Garmin diese liefert. Fehlende Details werden als details_available=false bzw. errors gekennzeichnet. Keine Änderung fremder Pläne oder absolvierter Aktivitäten. Keine Garantie, dass Garmin noch nicht berechnete adaptive Workouts oder andere Kalenderelemente liefert. Bei Schema 2 bleiben alle Schutzmechanismen aus 0.2 bestehen. Laufworkouts aus der Bridge werden genauso verwaltet wie Radworkouts.
+
+## Version 0.3.1 – subjektive Aktivitätsbewertungen
+
+Der normale Aktivitätsexport enthält zusätzlich, sofern in der Garmin-Aktivitätsliste geliefert:
+
+| Originalfeld | Bedeutung | Garmin-Originalformat |
+| --- | --- | --- |
+| directWorkoutRpe | Subjektive Belastung (RPE) | Zahl: 10–100 entspricht 1–10 (durch 10 teilen) |
+| directWorkoutFeel | Subjektives Gefühl (Self Evaluation) | Zahl: 0 = sehr schwach, 25 = schwach, 50 = normal, 75 = stark, 100 = sehr stark |
+| description | Eigene Aktivitätsnotizen | Freitext, unverändert |
+
+Alle Werte werden unverändert übernommen, auch 0, null und leere Zeichenketten. Nicht gelieferte Felder bleiben abwesend; fehlende/null-Werte sind keine Bewertung. Keine Umrechnung oder Ergänzung geschätzter Werte. Unbekannte Originalwerte bleiben ebenfalls erhalten. Notizen können sensible oder identifizierende Angaben enthalten; Export vor Weitergabe prüfen. Keine Veröffentlichung persönlicher Daten im Repository.
+
+Die gepinnte Bibliothek garminconnect 0.3.22 liefert über get_activities_by_date die unveränderten paginierten JSON-Aktivitätszeilen. Die Bridge erweitert ausschließlich die Feldliste; keine zusätzlichen Detailabfragen oder Retries, bestehendes Rate-Limit-Verhalten bleibt unverändert. Export-schema_version bleibt 1; Import-Schemata 1/2, Kalender, GUI und lokale Daten bleiben unverändert. Falls Garmin die Felder nicht in der Liste liefert, werden sie nicht separat abgefragt. Live-Verfügbarkeit auf dem eigenen Konto ist noch zu bestätigen; automatisierte Tests verwenden synthetische Daten.
+
+Referenzen: [python-garminconnect 0.3.22](https://github.com/cyberjunky/python-garminconnect/blob/0.3.22/garminconnect/api/activities.py), [Garmin Personal API](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/), [garminconnect-js – Bewertungsformat](https://github.com/DynamicsNinja/garminconnect-js/blob/main/AGENTS.md).

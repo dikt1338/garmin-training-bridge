@@ -170,12 +170,13 @@ def import_plan(client, items, ledger, save, builder=build_workout):
     return results
 
 
-# Restrict activity exports to training metrics, not GPS/routes or activity names.
+# Restrict activity exports to training metrics and personal activity notes, not GPS/routes or activity names.
 ACTIVITY_FIELDS = ('activityId','startTimeLocal','activityType','duration','movingDuration',
     'distance','elevationGain','averageHR','maxHR','averagePower','maxPower','normPower',
     'averageBikingCadenceInRevPerMinute','averageRunningCadenceInStepsPerMinute','maxRunningCadenceInStepsPerMinute','averageStrideLength','averageSpeed','maxSpeed','calories',
     'aerobicTrainingEffect','anaerobicTrainingEffect','activityTrainingLoad',
-    'trainingStressScore','intensityFactor','vO2MaxValue','avgPower','normalizedPower')
+    'trainingStressScore','intensityFactor','vO2MaxValue','avgPower','normalizedPower',
+    'directWorkoutRpe','directWorkoutFeel','description')
 
 
 def export_data(client, start, end):
