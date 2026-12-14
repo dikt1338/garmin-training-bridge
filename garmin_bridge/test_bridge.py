@@ -35,6 +35,46 @@ class Tests(unittest.TestCase):
         g.get_hrv_data_range.side_effect=RuntimeError
         out=export_data(g,'2026-01-01','2026-01-02')
         self.assertEqual(out['activities'],[{'duration':100}]);self.assertIn('hrv',out['errors'])
+    def test_subjective_export_preserves_original_values_and_missing_fields(self):
+        g=Mock()
+        rows=[
+            {'activityId':1,'duration':3600,'activityType':{'typeKey':'cycling'},
+             'directWorkoutRpe':80,'directWorkoutFeel':0,'description':'Müde – Beine schwer\nZweite Zeile',
+             'activityName':'Private','startLatitude':42,'comments':['Private']},
+            {'activityId':2,'activityType':{'typeKey':'running'},
+             'directWorkoutRpe':None,'directWorkoutFeel':None,'description':''},
+            {'activityId':3,'duration':100,'activityType':{'typeKey':'walking'}},
+            {'activityId':4,'directWorkoutRpe':10,'directWorkoutFeel':100,'description':None},
+            {'activityId':5,'directWorkoutRpe':100,'directWorkoutFeel':25},
+            {'activityId':6,'directWorkoutFeel':50},
+            {'activityId':7,'directWorkoutFeel':75},
+        ]
+        g.get_activities_by_date.return_value=rows
+        out=export_data(g,'2026-01-01','2026-01-02')
+        self.assertEqual(out['schema_version'],1)
+        self.assertEqual(out['errors'],{})
+        self.assertEqual(out['activities'],[
+            {k:v for k,v in row.items() if k not in ('activityName','startLatitude','comments')}
+            for row in rows])
+        self.assertEqual(rows[0]['activityName'],'Private')
+        self.assertEqual([call[0] for call in g.method_calls],[
+            'get_activities_by_date','get_training_status','get_weekly_training_status',
+            'get_training_four_week_load_balance','get_hrv_data_range','get_max_metrics_range',
+            'get_power_curve','get_power_zones','get_daily_body_battery_stats',
+            'get_daily_heart_rate_stats','get_daily_last_weight'])
+        g.get_activities_by_date.assert_called_once_with('2026-01-01','2026-01-02')
+
+    def test_activity_rate_limit_stops_export(self):
+        class GarminConnectTooManyRequestsError(Exception):
+            pass
+        g=Mock()
+        g.get_activities_by_date.side_effect=GarminConnectTooManyRequestsError
+        out=export_data(g,'2026-01-01','2026-01-02')
+        self.assertEqual(out['errors']['activities'],'GarminConnectTooManyRequestsError')
+        self.assertIn('remaining',out['errors'])
+        self.assertNotIn('activities',out)
+        self.assertEqual(len(g.method_calls),1)
+
     def test_form(self):
         self.assertEqual(parse_form('application/x-www-form-urlencoded',b'csrf=x&start=2026-01-01')['csrf'],'x')
 
