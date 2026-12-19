@@ -1,6 +1,7 @@
 """Pure validation, Garmin adapter and export. No credentials in exports."""
 import hashlib
 import json
+import time
 from datetime import date
 
 
@@ -209,3 +210,64 @@ def export_data(client, start, end):
                 out['errors']['remaining'] = 'Rate limit; Export vorzeitig beendet.'
                 break
     return out
+
+
+# Only ratings are cached, in memory, for the current Garmin login.
+RATING_FIELDS = ('directWorkoutRpe', 'directWorkoutFeel')
+RATING_REQUEST_LIMIT = 20
+RATING_CACHE_LIMIT = 1000
+
+
+def enrich_activity_ratings(client, out, cache, clock=time.monotonic):
+    """Fill missing ratings from activity summaries after all normal export calls."""
+    errors = out['errors']
+    calendar_errors = out.get('planned_workouts', {}).get('errors', {})
+    if ('remaining' in errors or 'remaining' in calendar_errors
+            or 'TooManyRequests' in str(errors.get('planned_workouts', ''))):
+        return
+    requested = deferred = failed = 0
+    limited = False
+    # Prefer newest activities; preserve the order of the actual export.
+    rows = sorted(out.get('activities', []),
+                  key=lambda row: row.get('startTimeLocal') or '', reverse=True)
+    for row in rows:
+        missing = [k for k in RATING_FIELDS if row.get(k) is None]
+        aid = row.get('activityId')
+        if not missing or type(aid) is not int or aid <= 0:
+            continue
+        now = clock()
+        entry = cache.get(aid)
+        if entry and entry[0] > now:
+            values = entry[1]
+        elif limited or requested >= RATING_REQUEST_LIMIT:
+            deferred += 1
+            continue
+        else:
+            requested += 1
+            try:
+                detail = client.get_activity(aid)
+                summary = detail['summaryDTO']
+                if not isinstance(summary, dict):
+                    raise TypeError('Unexpected activity summary')
+                values = {k: summary[k] for k in RATING_FIELDS
+                          if k in summary and (summary[k] is None or
+                                                type(summary[k]) in (int, float))}
+                # Refresh missing ratings sooner so post-activity edits are picked up.
+                ttl = 3600 if all(values.get(k) is not None for k in RATING_FIELDS) else 300
+                cache.pop(aid, None)
+                if len(cache) >= RATING_CACHE_LIMIT:
+                    cache.pop(next(iter(cache)))
+                cache[aid] = (clock() + ttl, values)
+            except Exception as exc:
+                failed += 1
+                limited = 'TooManyRequests' in type(exc).__name__
+                if limited:
+                    errors['remaining'] = 'Rate limit; keine weiteren Bewertungsabfragen.'
+                continue
+        for key in missing:
+            if key in values:
+                row[key] = values[key]
+    if failed or deferred:
+        errors['activity_ratings'] = (
+            f'Bewertungsabfragen: {failed} fehlgeschlagen, {deferred} zurückgestellt.'
+        )

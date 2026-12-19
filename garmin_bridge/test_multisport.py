@@ -1,4 +1,6 @@
 import unittest
+import re
+from pathlib import Path
 from unittest.mock import Mock
 from datetime import date
 from app import example, example_run, page
@@ -77,6 +79,9 @@ class MultiSport(unittest.TestCase):
         self.assertIn('<svg',html)
         self.assertNotIn('<script>',html)
         self.assertIn('&lt;script&gt;',html)
-        self.assertIn('0.3.0',page())
+        app_dir=Path(__file__).parent
+        version=re.search(r"(?m)^version: '([^']+)'$", (app_dir/'config.yaml').read_text()).group(1)
+        self.assertIn('Home Assistant · '+version,page())
+        self.assertIn('io.hass.version=\"'+version+'\"', (app_dir/'Dockerfile').read_text())
 
 if __name__=='__main__':unittest.main()

@@ -10,7 +10,7 @@ from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
-from bridge import validate_plan, import_plan, export_data
+from bridge import validate_plan, import_plan, export_data, enrich_activity_ratings
 from calendar_bridge import validate_changes, calendar_export, preflight, apply_changes
 from ui import CSS, workout_card, change_card
 
@@ -22,6 +22,7 @@ CSRF = secrets.token_urlsafe(32)
 client = None
 mfa_pending = None
 preview = None
+rating_cache = {}
 
 
 def init_data():
@@ -74,7 +75,7 @@ def page(message='', detail=''):
     status='Sitzung vorhanden' if connected else 'Nicht angemeldet'
     account=form('check','<button class="secondary">Verbindung testen</button>') if connected else ''
     return f'''<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Garmin Training Bridge</title><style>{CSS}</style></head><body><main>
-<header><div><h1>Garmin Training Bridge</h1><small>Home Assistant · 0.3.0</small></div><span class="pill">{status}</span></header>
+<header><div><h1>Garmin Training Bridge</h1><small>Home Assistant · 0.3.2</small></div><span class="pill">{status}</span></header>
 <nav aria-label="Navigation"><a href="#import">Import</a><a href="#export">Export</a><a href="#konto">Konto &amp; Protokoll</a></nav>
 {f'<div class="status" role="status">{escape(message)}</div>' if message else ''}{detail}
 <section id="import"><h2>Training importieren</h2><p class="muted">Neue Trainings und Kalenderänderungen. Die Datei wird automatisch erkannt und vor dem Schreiben angezeigt.</p>{form('preview','<label>JSON-Datei<input type="file" name="file" accept=".json,application/json" required></label><button>Vorschau öffnen</button>',True)}<div class="actions"><a href="example">Beispiel Rad</a><a href="example-run">Beispiel Lauf</a></div></section>
@@ -180,6 +181,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(page('Anmeldung erfolgreich.'))
             elif action=='logout':
                 client=None; mfa_pending=None; preview=None
+                rating_cache.clear()
                 (TOKENS/'garmin_tokens.json').unlink(missing_ok=True)
                 self.reply(page('Lokale Anmeldung entfernt. Garmin-seitige Tokens werden nicht widerrufen.'))
             elif action=='check':
@@ -225,10 +227,12 @@ class Handler(BaseHTTPRequestHandler):
             elif action=='export':
                 g=garmin()
                 data=export_data(g,fields['start'],fields['end'])
-                try:
-                    data['planned_workouts']=calendar_export(g,read_ledger())
-                except Exception as exc:
-                    data['errors']['planned_workouts']=type(exc).__name__
+                if 'remaining' not in data['errors']:
+                    try:
+                        data['planned_workouts']=calendar_export(g,read_ledger())
+                    except Exception as exc:
+                        data['errors']['planned_workouts']=type(exc).__name__
+                    enrich_activity_ratings(g,data,rating_cache)
                 self.json_download(data,f"garmin-training-{data['start']}-{data['end']}.json")
             else: self.send_error(404)
         except (ValueError, KeyError, UnicodeError) as exc:
