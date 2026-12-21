@@ -119,20 +119,25 @@ def build_workout(w):
             sportType={'sportTypeId':1 if sport=='running' else 2,'sportTypeKey':sport},workoutSteps=steps)])
 
 
-def import_plan(client, items, ledger, save, builder=build_workout):
+def import_plan(client, items, ledger, save, builder=build_workout, report=None):
     """Record before/after writes; never retry uncertain remote writes automatically."""
     results = []
+    def record(kind,message):
+        results.append(message)
+        if report is not None: report[kind]=report.get(kind,0)+1
     for w in items:
         key = workout_key(w)
-        label = f"{w['name']} ({w['date'] or 'Bibliothek'})"
+        day_label = date.fromisoformat(w['date']).strftime('%d.%m.%Y') if w['date'] else None
+        label = f"{day_label}: „{w['name']}“" if day_label else f"„{w['name']}“"
         entry = ledger.get(key)
+        already_exists = entry is not None
         if entry is None:
             try:
                 payload = builder(w)
             except Exception as exc:
-                results.append(f'{label}: Vorbereitung fehlgeschlagen ({type(exc).__name__}).')
+                record('failed',f'{label}: Vorbereitung fehlgeschlagen ({type(exc).__name__}).')
                 break
-            entry = {'name':w['name'],'state':'pending','dates':{}}
+            entry = {'name':w['name'],'state':'pending','dates':{},'plan':{k:v for k,v in w.items() if k!='date'}}
             ledger[key] = entry
             save()
             try:
@@ -142,21 +147,24 @@ def import_plan(client, items, ledger, save, builder=build_workout):
                 entry['state'] = 'created'
                 save()
             except Exception as exc:
-                results.append(f'{label}: Upload unklar ({type(exc).__name__}). Garmin prüfen; kein automatischer Wiederholungsversuch.')
+                record('failed',f'{label}: Upload unklar ({type(exc).__name__}). Garmin prüfen; kein automatischer Wiederholungsversuch.')
                 break
         if entry['state'] != 'created':
-            results.append(f'{label}: früherer Upload unklar; in Garmin prüfen.')
+            record('failed',f'{label}: früherer Upload unklar; in Garmin prüfen.')
             break
+        if 'plan' not in entry:
+            entry['plan']={k:v for k,v in w.items() if k!='date'}
+            save()
         day = w['date']
         if day is None:
-            results.append(f"{label}: Bibliothek, ID {entry['id']}.")
+            record("skip" if already_exists else "library", f"{label} ist bereits in der Trainingsbibliothek vorhanden." if already_exists else f"{label} wurde in der Trainingsbibliothek gespeichert.")
             continue
         state = entry['dates'].get(day)
         if state == 'scheduled':
-            results.append(f'{label}: bereits eingeplant, übersprungen.')
+            record('skip',f'{label} ist bereits im Trainingskalender vorhanden. Keine Änderung.')
             continue
         if state == 'pending':
-            results.append(f'{label}: frühere Terminierung unklar; Garmin prüfen.')
+            record('failed',f'{label}: frühere Terminierung unklar; Garmin prüfen.')
             break
         entry['dates'][day] = 'pending'
         save()
@@ -164,15 +172,15 @@ def import_plan(client, items, ledger, save, builder=build_workout):
             client.schedule_workout(entry['id'], day)
             entry['dates'][day] = 'scheduled'
             save()
-            results.append(f'{label}: eingeplant.')
+            record('add',f'{label} zum Trainingskalender hinzugefügt.')
         except Exception as exc:
-            results.append(f'{label}: Terminierung unklar ({type(exc).__name__}); Garmin prüfen.')
+            record('failed',f'{label}: Terminierung unklar ({type(exc).__name__}); Garmin prüfen.')
             break
     return results
 
 
 # Restrict activity exports to training metrics and personal activity notes, not GPS/routes or activity names.
-ACTIVITY_FIELDS = ('activityId','startTimeLocal','activityType','duration','movingDuration',
+ACTIVITY_FIELDS = ('activityId','workoutId','workoutScheduleId','scheduledWorkoutId','startTimeLocal','activityType','duration','movingDuration',
     'distance','elevationGain','averageHR','maxHR','averagePower','maxPower','normPower',
     'averageBikingCadenceInRevPerMinute','averageRunningCadenceInStepsPerMinute','maxRunningCadenceInStepsPerMinute','averageStrideLength','averageSpeed','maxSpeed','calories',
     'aerobicTrainingEffect','anaerobicTrainingEffect','activityTrainingLoad',

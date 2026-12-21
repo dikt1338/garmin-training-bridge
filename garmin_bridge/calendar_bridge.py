@@ -191,7 +191,21 @@ def preflight(client, changes, ledger, today=None):
     return labels
 
 
-def apply_changes(client, changes, ledger, save, today=None, builder=build_workout):
+def change_message(c, previous_name):
+    """Human-readable success; internal operation names stay in the journal."""
+    op=c['op']
+    day=date.fromisoformat(c['workout']['date'] if op=='add' else c['date']).strftime('%d.%m.%Y')
+    if op=='add':
+        return f"{day}: „{c['workout']['name']}“ zum Trainingskalender hinzugefügt."
+    if op=='replace':
+        return f"{day}: „{previous_name}“ durch „{c['workout']['name']}“ ersetzt."
+    if op=='move':
+        new_day=date.fromisoformat(c['new_date']).strftime('%d.%m.%Y')
+        return f"„{previous_name}“ vom {day} auf den {new_day} verschoben."
+    return f"{day}: „{previous_name}“ aus dem Trainingskalender entfernt."
+
+
+def apply_changes(client, changes, ledger, save, today=None, builder=build_workout, report=None):
     """Stop at first uncertain remote write; no automatic retry or rollback."""
     today=today or date.today()
     # Revalidate dates and the live calendar immediately before any write.
@@ -201,6 +215,7 @@ def apply_changes(client, changes, ledger, save, today=None, builder=build_worko
     result=[]
     for c in changes:
         op=c['op']
+        previous_name=None
         key=hashlib.sha256(json.dumps(c,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         record={'state':'pending','change':c}
         journal[key]=record
@@ -227,6 +242,7 @@ def apply_changes(client, changes, ledger, save, today=None, builder=build_worko
                 if not same(d,c) or d['protected'] or not owned:
                     raise RuntimeError('Alter Termin inzwischen verändert.')
                 _,e=owned
+                previous_name=d['name']
                 if op=='move':
                     client.reschedule_workout(c['schedule_id'],c['new_date'])
                     moved=normalize(client.get_scheduled_workout_by_id(c['schedule_id']))
@@ -240,10 +256,13 @@ def apply_changes(client, changes, ledger, save, today=None, builder=build_worko
                 e['dates'].pop(c['date'],None)
             record['state']='done'
             save()
-            result.append(f"{op}: erfolgreich.")
+            result.append(change_message(c,previous_name))
+            if report is not None: report[op]=report.get(op,0)+1
         except Exception as exc:
             record['error']=type(exc).__name__
             save()
-            result.append(f"{op}: unklar ({type(exc).__name__}). Abbruch; Garmin und Importprotokoll prüfen. Keine automatische Wiederholung.")
+            action={'add':'Hinzufügen','replace':'Ersetzen','move':'Verschieben','remove':'Entfernen'}[op]
+            if report is not None: report['failed']=report.get('failed',0)+1
+            result.append(f"{action}: unklar ({type(exc).__name__}). Abbruch; Garmin und Importprotokoll prüfen. Keine automatische Wiederholung.")
             break
     return result

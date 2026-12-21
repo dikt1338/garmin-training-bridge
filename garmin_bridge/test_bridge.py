@@ -15,10 +15,19 @@ class Tests(unittest.TestCase):
         w=validate_plan(example())[0];w['date']='2026-12-19'
         g=Mock();g.upload_cycling_workout.return_value={'workoutId':42}
         l={};save=Mock()
-        for _ in range(2):import_plan(g,[w],l,save,builder=lambda x:x)
+        first=import_plan(g,[w],l,save,builder=lambda x:x)
+        second=import_plan(g,[w],l,save,builder=lambda x:x)
+        self.assertEqual(first,[f'19.12.2026: „{w["name"]}“ zum Trainingskalender hinzugefügt.'])
+        self.assertEqual(second,[f'19.12.2026: „{w["name"]}“ ist bereits im Trainingskalender vorhanden. Keine Änderung.'])
         self.assertEqual(g.upload_cycling_workout.call_count,1)
         self.assertEqual(g.schedule_workout.call_count,1)
         self.assertEqual(l[workout_key(w)]['dates'][w['date']],'scheduled')
+    def test_library_messages(self):
+        w=validate_plan(example())[0];g=Mock();g.upload_cycling_workout.return_value={'workoutId':42}
+        l={}
+        self.assertEqual(import_plan(g,[w],l,lambda:None,builder=lambda x:x),[f'„{w["name"]}“ wurde in der Trainingsbibliothek gespeichert.'])
+        self.assertEqual(import_plan(g,[w],l,lambda:None,builder=lambda x:x),[f'„{w["name"]}“ ist bereits in der Trainingsbibliothek vorhanden.'])
+        g.upload_cycling_workout.assert_called_once()
     def test_uncertain_upload(self):
         w=validate_plan(example())[0];g=Mock();g.upload_cycling_workout.side_effect=TimeoutError
         l={}

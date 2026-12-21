@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+- Mobile JSON-Downloads: nach Erstellung separater Download-Link (GET, Dateianhang mit Dateinamen), optional natives Teilen einer Datei auf unterstützten Mobilgeräten.
+- Importzusammenfassung und lokale Importhistorie; sichtbare Fortschrittsanzeige während langer Vorgänge.
+- Grafischer Vorher-Nachher-Vergleich für unterstützte Trainingsprofile; unbekannte alte Profile werden nicht geschätzt.
+- Soll-Ist-Abgleich im JSON mit eindeutigen IDs oder gekennzeichneten möglichen Zuordnungen nach Sport/Datum; keine automatische Bewertung der Trainingsqualität.
+- Optionaler Export ab dem letzten erfolgreichen Aktivitätsexport, inklusive des letzten Tages. Freie Zeitraumwahl bleibt.
+- Aktuelle Rad-FTP und FTP-Historie über die dafür vorgesehenen Garmin-Endpunkte, soweit verfügbar.
+- Enthält die zuvor vorbereiteten deutschen Erfolgsmeldungen und das App-Icon aus 0.3.3.
+
+## 0.3.3
+- Verständliche deutsche Rückmeldungen zu Trainingsimport und Kalenderänderungen mit Datum und Trainingsname statt technischer Statuscodes.
+- Eigenes App-Icon für Home Assistant.
+
 ## 0.3.2
 - Fehlende subjektive Bewertungen (RPE und Trainingsgefühl) aus Aktivitätszusammenfassungen ergänzen.
 - Begrenzte Zusatzabfragen, Sitzungscache und Abbruch bei Rate-Limit; Fehler als Teilresultat.
