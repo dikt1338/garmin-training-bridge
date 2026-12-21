@@ -10,6 +10,7 @@ from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
+from security import (read_binding, bind_account, claim_owner, RateLimit, minimize_export)
 from bridge import validate_plan, import_plan, export_data, enrich_activity_ratings
 from calendar_bridge import validate_changes, calendar_export, preflight, apply_changes
 from ui import CSS, workout_card, change_card
@@ -20,6 +21,8 @@ DATA = Path(os.environ.get('BRIDGE_DATA','/data'))
 TOKENS = DATA / 'garmin_tokens'
 LEDGER = DATA / 'imports.json'
 STATE = DATA / 'app_state.json'
+AUTH = DATA / 'auth.json'
+login_limit = RateLimit()
 DOWNLOAD_TTL=900
 DOWNLOAD_LIMIT=64*1024*1024
 downloads={}
@@ -47,6 +50,7 @@ def garmin():
             raise ValueError('Bitte zuerst bei Garmin anmelden.')
         g = Garmin()
         g.login(str(TOKENS))
+        bind_account(AUTH, g, TOKENS)
         client = g
     return client
 
@@ -85,7 +89,7 @@ def page(message='', detail=''):
     status='Sitzung vorhanden' if connected else 'Nicht angemeldet'
     account=form('check','<button class="secondary">Verbindung testen</button>') if connected else ''
     return f'''<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Garmin Training Bridge</title><style>{CSS}</style><script src="bridge.js" defer></script></head><body><main>
-<header><div><h1>Garmin Training Bridge</h1><small>Home Assistant · 0.4.0</small></div><span class="pill">{status}</span></header>
+<header><div><h1>Garmin Training Bridge</h1><small>Home Assistant · 0.4.1</small></div><span class="pill">{status}</span></header>
 <nav aria-label="Navigation"><a href="#import">Import</a><a href="#export">Export</a><a href="#konto">Konto &amp; Protokoll</a></nav>
 <div class="progress" id="progress" role="status" hidden><span></span><progress aria-label="Vorgang läuft"></progress></div>
 {f'<div class="status" role="status">{escape(message)}</div>' if message else ''}{detail}
@@ -119,17 +123,70 @@ def parse_form(content_type, raw):
         return fields
     if not content_type.startswith('application/x-www-form-urlencoded'):
         raise ValueError('Unbekanntes Formularformat.')
-    return {k:v[-1] for k,v in parse_qs(raw.decode('utf-8'),max_num_fields=20).items()}
+    fields = parse_qs(raw.decode('utf-8'), max_num_fields=20)
+    if any(len(v)!=1 for v in fields.values()):
+        raise ValueError('Doppeltes Formularfeld.')
+    return {k:v[0] for k,v in fields.items()}
+
+
+def rotate_csrf():
+    global CSRF, preview
+    CSRF = secrets.token_urlsafe(32)
+    preview = None
+
+
+def cleanup():
+    global mfa_pending, preview
+    prune_downloads()
+    now = time.monotonic()
+    if mfa_pending and now - mfa_pending[2] >= 600:
+        mfa_pending = None
+    if preview and now - preview[2] >= 900:
+        preview = None
+
+
+class BridgeServer(HTTPServer):
+    def service_actions(self):
+        cleanup()
 
 
 class Handler(BaseHTTPRequestHandler):
+    trusted_proxy = '172.30.32.2'
+
+    def setup(self):
+        self.request.settimeout(15)
+        super().setup()
+
     def log_message(self, fmt, *args):
         pass
 
     def authorized(self):
-        if self.client_address[0] != '172.30.32.2' and not (os.environ.get('BRIDGE_TEST_LOCAL') == '1' and self.client_address[0]=='127.0.0.1'):
+        if self.client_address[0] != self.trusted_proxy:
             self.send_error(403)
             return False
+        users = self.headers.get_all('X-Remote-User-Id') or []
+        if len(users) != 1 or not users[0] or len(users[0]) > 128:
+            self.reply('Home-Assistant-Benutzer nicht verifiziert.', 403, 'text/plain; charset=utf-8')
+            return False
+        self.user_id = users[0]
+        cleanup()
+        try:
+            binding = read_binding(AUTH)
+        except (OSError, ValueError):
+            self.reply('Lokale Zugriffskonfiguration nicht lesbar.', 503, 'text/plain; charset=utf-8')
+            return False
+        owner = binding.get('owner')
+        if owner and not hmac.compare_digest(owner.encode(), self.user_id.encode()):
+            self.reply('Diese Bridge ist einem anderen Home-Assistant-Benutzer zugeordnet.', 403, 'text/plain; charset=utf-8')
+            return False
+        if not owner:
+            path = action_safe(self.path)
+            if self.command == 'GET' and path == '':
+                self.reply('<!doctype html><html lang="de"><meta charset="utf-8"><h1>Garmin Training Bridge 0.4.1</h1><p>Einmalige Sicherheitsmigration. Bestätige nur mit dem bisherigen Home-Assistant- und Garmin-Konto. Die Importhistorie bleibt erhalten und wird an das Garmin-Konto gebunden.</p>'+form('claim','<label><input type="checkbox" name="confirm" value="yes" required> Ich bin der bisherige bzw. vorgesehene Eigentümer der Bridge.</label><button>Bridge zuordnen</button>')+'</html>')
+                return False
+            if self.command != 'POST' or path != 'claim':
+                self.reply('Zuerst die Bridge zuordnen.', 403, 'text/plain; charset=utf-8')
+                return False
         return True
 
     def reply(self, body, status=200, typ='text/html; charset=utf-8', filename=None):
@@ -140,7 +197,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Referrer-Policy','no-referrer')
-        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
+        self.send_header('X-Frame-Options','SAMEORIGIN')
+        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'")
         if filename: self.send_header('Content-Disposition',f'attachment; filename="{filename}"')
         self.end_headers()
         self.wfile.write(body)
@@ -149,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(json.dumps(obj,ensure_ascii=False,indent=2,default=str),typ='application/octet-stream',filename=filename)
 
     def export_ready(self, obj, filename, notice=''):
-        body=json.dumps(obj,ensure_ascii=False,indent=2,default=str).encode('utf-8')
+        body=json.dumps(minimize_export(obj),ensure_ascii=False,indent=2,default=str).encode('utf-8')
         if len(body)>DOWNLOAD_LIMIT:
             raise ValueError('Export zu groß. Bitte kürzeren Zeitraum auswählen.')
         prune_downloads()
@@ -185,37 +243,67 @@ class Handler(BaseHTTPRequestHandler):
         global client, mfa_pending, preview
         if not self.authorized(): return
         try:
-            n=int(self.headers.get('Content-Length','0'))
+            lengths=self.headers.get_all('Content-Length') or []
+            if len(lengths)!=1 or self.headers.get('Transfer-Encoding'):
+                self.reply('Ungültige Anfrage.',400,'text/plain; charset=utf-8')
+                return
+            n=int(lengths[0])
             if not 0 < n <= MAX_BODY:
                 self.reply(page('Datei fehlt oder größer als 2 MB.'),413); return
-            self.connection.settimeout(30)
-            fields=parse_form(self.headers.get('Content-Type',''),self.rfile.read(n))
+            raw=self.rfile.read(n)
+            if len(raw)!=n:
+                self.reply('Unvollständige Anfrage.',400,'text/plain; charset=utf-8')
+                return
+            fields=parse_form(self.headers.get('Content-Type',''),raw)
             csrf=fields.get('csrf','')
             if not isinstance(csrf,str) or not hmac.compare_digest(csrf,CSRF):
                 self.reply(page('Sicherheitsprüfung fehlgeschlagen. Seite neu laden.'),403); return
             action=urlsplit(self.path).path.strip('/')
-            if action=='login':
+            if action=='claim':
+                if read_binding(AUTH).get('owner') or fields.get('confirm') != 'yes':
+                    self.reply('Zuordnung nicht möglich.', 403, 'text/plain; charset=utf-8')
+                    return
+                claim_owner(AUTH, self.user_id)
+                rotate_csrf()
+                self.reply(page('Bridge zugeordnet. Bestehende Daten bleiben erhalten.'))
+            elif action=='login':
+                if not login_limit.allow():
+                    self.reply(page('Zu viele Anmeldeversuche. Bitte später erneut versuchen.'),429)
+                    return
                 if (TOKENS/'garmin_tokens.json').exists() or client is not None:
                     raise ValueError('Vorhandene Sitzung zuerst lokal abmelden.')
                 from garminconnect import Garmin
                 mfa_pending=None
+                rotate_csrf()
                 g=Garmin(fields['email'],fields['password'],return_on_mfa=True)
                 result=g.login(str(TOKENS))
                 if isinstance(result,tuple) and result[0]=='needs_mfa':
                     mfa_pending=(g,result[1],time.monotonic())
                     self.reply(page('Garmin verlangt einen Sicherheitscode.'))
                 else:
+                    bind_account(AUTH, g, TOKENS)
                     client=g
+                    login_limit.clear()
+                    rotate_csrf()
                     self.reply(page('Anmeldung erfolgreich.'))
             elif action=='mfa':
+                if not login_limit.allow():
+                    self.reply(page('Zu viele Anmeldeversuche. Bitte später erneut versuchen.'),429)
+                    return
                 if mfa_pending is None or time.monotonic()-mfa_pending[2]>600:
                     mfa_pending=None; raise ValueError('Sicherheitscode-Sitzung abgelaufen. Erneut anmelden.')
                 g,state,_=mfa_pending
+                # MFA challenge is single-use; failed attempts require fresh login.
+                mfa_pending=None
+                rotate_csrf()
                 g.resume_login(state,fields['code'])
-                client=g; mfa_pending=None
+                bind_account(AUTH, g, TOKENS)
+                client=g
+                login_limit.clear()
                 self.reply(page('Anmeldung erfolgreich.'))
             elif action=='logout':
                 client=None; mfa_pending=None; preview=None
+                rotate_csrf()
                 rating_cache.clear()
                 downloads.clear()
                 # Never reuse a previous account's export cursor. Keep existing import safety ledger.
@@ -336,4 +424,4 @@ def action_safe(path):
 if __name__=='__main__':
     init_data()
     print('Garmin Training Bridge: Ingress-Port 8099; kein veröffentlichter Host-Port.',flush=True)
-    HTTPServer(('0.0.0.0',8099),Handler).serve_forever()
+    BridgeServer(('0.0.0.0',8099),Handler).serve_forever()  # nosec B104 - ingress-only, checked peer IP

@@ -92,20 +92,23 @@ class DownloadHTTP(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         path=Path(self.temp.name)
-        self.env=patch.dict(os.environ,{'BRIDGE_TEST_LOCAL':'1'})
+        self.env=patch.object(app.Handler,'trusted_proxy','127.0.0.1')
         self.env.start()
-        self.state=patch.multiple(app,STATE=path/'state.json',LEDGER=path/'imports.json',TOKENS=path/'tokens',client=Mock())
+        self.state=patch.multiple(app,STATE=path/'state.json',LEDGER=path/'imports.json',TOKENS=path/'tokens',AUTH=path/'auth.json',client=Mock(profile_id=42))
         self.state.start()
+        app.AUTH.write_text(json.dumps({'owner':'test-owner'}))
         app.downloads.clear()
         self.server=HTTPServer(('127.0.0.1',0),app.Handler)
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
     def tearDown(self):
         self.server.shutdown();self.server.server_close();self.thread.join()
         app.downloads.clear();self.state.stop();self.env.stop();self.temp.cleanup()
-    def request(self,method,path,fields=None):
+    def request(self,method,path,fields=None,user='test-owner'):
         c=HTTPConnection('127.0.0.1',self.server.server_port,timeout=5)
         body=urlencode(fields) if fields else None
-        c.request(method,path,body,{'Content-Type':'application/x-www-form-urlencoded'} if fields else {})
+        headers={'Content-Type':'application/x-www-form-urlencoded'} if fields else {}
+        if user is not None: headers['X-Remote-User-Id']=user
+        c.request(method,path,body,headers)
         r=c.getresponse(); result=(r.status,dict(r.getheaders()),r.read());c.close();return result
     def test_mobile_export_get_attachment(self):
         with patch.object(app,'calendar_export',return_value={'entries':[],'errors':{}}):
@@ -139,3 +142,31 @@ class DownloadHTTP(unittest.TestCase):
     def test_wrong_csrf(self):
         self.assertEqual(self.request('POST','/calendar_export',{'csrf':'wrong'})[0],403)
         self.assertEqual(app.downloads,{})
+
+    def test_owner_isolation_and_clickjacking(self):
+        self.assertEqual(self.request('GET','/',user=None)[0],403)
+        self.assertEqual(self.request('GET','/ledger',user='other-owner')[0],403)
+        code,headers,_=self.request('GET','/')
+        self.assertEqual(code,200)
+        self.assertIn("frame-ancestors 'self'",headers['Content-Security-Policy'])
+        self.assertEqual(headers['X-Frame-Options'],'SAMEORIGIN')
+
+    def test_migration_claim_requires_confirmation(self):
+        app.AUTH.unlink()
+        self.assertEqual(self.request('GET','/ledger')[0],403)
+        self.assertIn(b'Bridge zuordnen',self.request('GET','/')[2])
+        self.assertEqual(self.request('POST','/claim',{'csrf':app.CSRF})[0],403)
+        old=app.CSRF
+        self.assertEqual(self.request('POST','/claim',{'csrf':old,'confirm':'yes'})[0],200)
+        self.assertEqual(json.loads(app.AUTH.read_text())['owner'],'test-owner')
+        self.assertNotEqual(app.CSRF,old)
+        self.assertEqual(self.request('POST','/calendar_export',{'csrf':old})[0],403)
+
+    def test_export_privacy_and_owner_download(self):
+        with patch.object(app,'calendar_export',return_value={'entries':[{'workout_id':42,'userId':99,'userProfilePk':88}],'errors':{}}):
+            code,_,body=self.request('POST','/calendar_export',{'csrf':app.CSRF})
+        self.assertEqual(code,200)
+        path='/'+re.search(rb'href="(download/[^"]+)"',body).group(1).decode()
+        self.assertEqual(self.request('GET',path,user='other-owner')[0],403)
+        result=json.loads(self.request('GET',path)[2])
+        self.assertEqual(result['planned_workouts']['entries'],[{'workout_id':42}])

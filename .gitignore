@@ -5,3 +5,9 @@ __pycache__/
 **/garmin_tokens/
 **/garmin_tokens.json
 **/imports.json
+
+**/app_state.json
+**/auth.json
+**/auth.tmp
+**/app_state.tmp
+**/imports.tmp
