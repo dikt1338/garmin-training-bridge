@@ -205,7 +205,7 @@ def change_message(c, previous_name):
     return f"{day}: „{previous_name}“ aus dem Trainingskalender entfernt."
 
 
-def apply_changes(client, changes, ledger, save, today=None, builder=build_workout):
+def apply_changes(client, changes, ledger, save, today=None, builder=build_workout, report=None):
     """Stop at first uncertain remote write; no automatic retry or rollback."""
     today=today or date.today()
     # Revalidate dates and the live calendar immediately before any write.
@@ -257,10 +257,12 @@ def apply_changes(client, changes, ledger, save, today=None, builder=build_worko
             record['state']='done'
             save()
             result.append(change_message(c,previous_name))
+            if report is not None: report[op]=report.get(op,0)+1
         except Exception as exc:
             record['error']=type(exc).__name__
             save()
             action={'add':'Hinzufügen','replace':'Ersetzen','move':'Verschieben','remove':'Entfernen'}[op]
+            if report is not None: report['failed']=report.get('failed',0)+1
             result.append(f"{action}: unklar ({type(exc).__name__}). Abbruch; Garmin und Importprotokoll prüfen. Keine automatische Wiederholung.")
             break
     return result
