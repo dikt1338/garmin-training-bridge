@@ -170,3 +170,22 @@ class DownloadHTTP(unittest.TestCase):
         self.assertEqual(self.request('GET',path,user='other-owner')[0],403)
         result=json.loads(self.request('GET',path)[2])
         self.assertEqual(result['planned_workouts']['entries'],[{'workout_id':42}])
+
+    def test_existing_account_migration_is_atomic(self):
+        app.AUTH.unlink()
+        app.TOKENS.mkdir()
+        (app.TOKENS/'garmin_tokens.json').write_text('synthetic')
+        previous=Mock(profile_id=123)
+        import sys
+        import types
+        with patch.dict(sys.modules,{'garminconnect':types.SimpleNamespace(Garmin=Mock(return_value=previous))}):
+            self.assertEqual(self.request('POST','/claim',{'csrf':app.CSRF,'confirm':'yes'})[0],200)
+        previous.login.assert_called_once_with(str(app.TOKENS))
+        self.assertIn('account',json.loads(app.AUTH.read_text()))
+        self.assertIs(app.client,previous)
+
+    def test_login_limit_and_mfa_cleanup(self):
+        from security import RateLimit
+        with patch.object(app,'login_limit',RateLimit(maximum=1)), patch.object(app,'client',None):
+            app.login_limit.allow()
+            self.assertEqual(self.request('POST','/login',{'csrf':app.CSRF,'email':'synthetic@example.invalid','password':'synthetic'})[0],429)

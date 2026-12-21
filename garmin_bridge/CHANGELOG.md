@@ -5,6 +5,7 @@
 - Einmalige Zuordnung zum Home-Assistant-Benutzer und verifizierten Garmin-Profil; bestehende Historie bleibt erhalten.
 - CSRF-Rotation, einmalige MFA-Challenge, Anmeldelimit, HTTP-Timeout, Same-Origin-Framing, regelmäßige RAM-Cache-Bereinigung.
 - Nicht benötigte Kontokennungen aus Exporten entfernen; Trainings- und Gerätezuordnungen bleiben kompatibel.
+- Vollständig versions- und hashgepinntes Python-Lockfile, Basisimage-Digest; nicht benötigte Build-Werkzeuge aus dem Laufzeitimage entfernt.
 - Security-CI mit Python-Quellcode-, Abhängigkeits-, Secret- und Container-Scans; gepinnte GitHub Actions und Dependabot.
 
 ## 0.4.0
