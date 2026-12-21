@@ -17,24 +17,40 @@ def read_binding(path):
     return data
 
 
-def claim_owner(path, user_id):
+class AccountBindingError(ValueError):
+    pass
+
+
+def profile_fingerprint(garmin):
+    profile = getattr(garmin, 'profile_id', None)
+    if type(profile) is not int or profile <= 0:
+        raise AccountBindingError('Garmin-Konto nicht eindeutig verifiziert.')
+    return hashlib.sha256(('garmin-profile:' + str(profile)).encode()).hexdigest()
+
+
+def claim_owner(path, user_id, garmin=None):
     if not user_id or read_binding(path):
         raise ValueError('Already assigned or unknown user')
-    save_state(path, {'owner': user_id})
+    binding = {'owner': user_id}
+    if garmin is not None:
+        binding['account'] = profile_fingerprint(garmin)
+    save_state(path, binding)
 
 
 def bind_account(path, garmin, tokens):
     """Use the verified Garmin profile ID, never user-supplied email or display name."""
     binding = read_binding(path)
-    profile = getattr(garmin, 'profile_id', None)
-    if not binding.get('owner') or type(profile) is not int or profile <= 0:
+    try:
+        if not binding.get('owner'):
+            raise AccountBindingError('Bridge nicht zugeordnet.')
+        fingerprint = profile_fingerprint(garmin)
+    except AccountBindingError:
         (tokens / 'garmin_tokens.json').unlink(missing_ok=True)
-        raise ValueError('Garmin-Konto nicht eindeutig verifiziert.')
-    fingerprint = hashlib.sha256(('garmin-profile:' + str(profile)).encode()).hexdigest()
+        raise
     old = binding.get('account')
     if old and not hmac.compare_digest(old, fingerprint):
         (tokens / 'garmin_tokens.json').unlink(missing_ok=True)
-        raise ValueError('Anderes Garmin-Konto abgelehnt. Bestehende Historie bleibt erhalten.')
+        raise AccountBindingError('Anderes Garmin-Konto abgelehnt. Bestehende Historie bleibt erhalten.')
     if not old:
         binding['account'] = fingerprint
         save_state(path, binding)

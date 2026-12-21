@@ -10,7 +10,7 @@ from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
-from security import (read_binding, bind_account, claim_owner, RateLimit, minimize_export)
+from security import (AccountBindingError, read_binding, bind_account, claim_owner, RateLimit, minimize_export)
 from bridge import validate_plan, import_plan, export_data, enrich_activity_ratings
 from calendar_bridge import validate_changes, calendar_export, preflight, apply_changes
 from ui import CSS, workout_card, change_card
@@ -263,7 +263,16 @@ class Handler(BaseHTTPRequestHandler):
                 if read_binding(AUTH).get('owner') or fields.get('confirm') != 'yes':
                     self.reply('Zuordnung nicht möglich.', 403, 'text/plain; charset=utf-8')
                     return
-                claim_owner(AUTH, self.user_id)
+                # If an existing token is present, bind the verified original account
+                # atomically with the HA owner; do not allow logout/rebind in between.
+                existing = None
+                if (TOKENS/'garmin_tokens.json').exists():
+                    from garminconnect import Garmin
+                    existing = Garmin()
+                    existing.login(str(TOKENS))
+                claim_owner(AUTH, self.user_id, existing)
+                if existing is not None:
+                    client = existing
                 rotate_csrf()
                 self.reply(page('Bridge zugeordnet. Bestehende Daten bleiben erhalten.'))
             elif action=='login':
@@ -389,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError: notice+=' Exportzeitpunkt konnte nicht gespeichert werden.'
                 self.export_ready(data,f"garmin-training-{data['start']}-{data['end']}.json",notice)
             else: self.send_error(404)
+        except AccountBindingError as exc:
+            self.reply(page(str(exc)),403)
         except (ValueError, KeyError, UnicodeError) as exc:
             if isinstance(exc, json.JSONDecodeError): msg='Ungültige JSON-Datei.'
             elif action_safe(self.path)=='export' and locals().get('fields',{}).get('mode')=='incremental' and type(exc) is ValueError: msg='Kurzexport nicht möglich. Bitte Zeitraum manuell wählen.'
