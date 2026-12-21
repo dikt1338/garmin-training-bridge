@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+- Sicherheitsrelease: Dienst läuft nach einmaliger Datenmigration ohne Root-Rechte.
+- Einmalige Zuordnung zum Home-Assistant-Benutzer und verifizierten Garmin-Profil; bestehende Historie bleibt erhalten.
+- CSRF-Rotation, einmalige MFA-Challenge, Anmeldelimit, HTTP-Timeout, Same-Origin-Framing, regelmäßige RAM-Cache-Bereinigung.
+- Nicht benötigte Kontokennungen aus Exporten entfernen; Trainings- und Gerätezuordnungen bleiben kompatibel.
+- Vollständig versions- und hashgepinntes Python-Lockfile, Basisimage-Digest; nicht benötigte Build-Werkzeuge aus dem Laufzeitimage entfernt.
+- Security-CI mit Python-Quellcode-, Abhängigkeits-, Secret- und Container-Scans; gepinnte GitHub Actions und Dependabot.
+
 ## 0.4.0
 - Mobile JSON-Downloads: nach Erstellung separater Download-Link (GET, Dateianhang mit Dateinamen), optional natives Teilen einer Datei auf unterstützten Mobilgeräten.
 - Importzusammenfassung und lokale Importhistorie; sichtbare Fortschrittsanzeige während langer Vorgänge.

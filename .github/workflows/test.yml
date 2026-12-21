@@ -1,17 +1,53 @@
-name: Bridge tests
+name: Bridge tests and security
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
-      - run: pip install -r garmin_bridge/requirements.txt
+      - name: Install hash-pinned dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r garmin_bridge/requirements.lock.txt
+          python -m pip check
+          grep -F "$(cat garmin_bridge/requirements.txt)" garmin_bridge/requirements.lock.txt
       - run: python -m compileall -q garmin_bridge
       - run: python -m unittest discover -s garmin_bridge -v
-      - run: docker build -t garmin-bridge-test garmin_bridge
-      - run: docker run --rm garmin-bridge-test python -c "import app, calendar_bridge, ui; print('imports OK')"
+      - run: docker build --pull -t garmin-bridge-test garmin_bridge
+      - name: Verify runtime UID and legacy data migration
+        run: |
+          mkdir -p "$RUNNER_TEMP/bridge-data/garmin_tokens"
+          printf '{}' > "$RUNNER_TEMP/bridge-data/imports.json"
+          chmod 600 "$RUNNER_TEMP/bridge-data/imports.json"
+          docker run --rm -v "$RUNNER_TEMP/bridge-data:/data" garmin-bridge-test python -c "import os, app, calendar_bridge, ui; assert os.getuid() == 10001; assert os.getgid() == 10001; assert app.read_ledger() == {}; import importlib.util; assert importlib.util.find_spec('pip') is None; app.init_data(); print('Non-root migration OK')"
+      - name: Record actual runtime dependencies
+        run: |
+          docker run --rm garmin-bridge-test python -c "from importlib.metadata import distributions; print('\n'.join(sorted(d.metadata['Name']+'=='+d.version for d in distributions())))" | tee runtime-packages.txt
+      - name: Python source and dependency security checks
+        run: |
+          python -m venv "$RUNNER_TEMP/security-tools"
+          "$RUNNER_TEMP/security-tools/bin/pip" install bandit==1.8.6 pip-audit==2.9.0
+          "$RUNNER_TEMP/security-tools/bin/bandit" -r garmin_bridge -x 'garmin_bridge/test_*' -ll
+          "$RUNNER_TEMP/security-tools/bin/pip-audit" -r runtime-packages.txt --strict
+      - name: Scan secrets and container vulnerabilities
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          exit-code: '1'
+      - name: Container vulnerability scan
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78
+        with:
+          image-ref: garmin-bridge-test
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
