@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+- Verständliche deutsche Rückmeldungen zu Trainingsimport und Kalenderänderungen mit Datum und Trainingsname statt technischer Statuscodes.
+- Eigenes App-Icon für Home Assistant.
+
 ## 0.3.2
 - Fehlende subjektive Bewertungen (RPE und Trainingsgefühl) aus Aktivitätszusammenfassungen ergänzen.
 - Begrenzte Zusatzabfragen, Sitzungscache und Abbruch bei Rate-Limit; Fehler als Teilresultat.

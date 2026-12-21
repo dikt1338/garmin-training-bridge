@@ -49,21 +49,21 @@ class CalendarTests(unittest.TestCase):
         self.assertTrue(x[0]['managed'])
         self.assertFalse(x[1]['managed'])
     def test_remove(self):
-        self.apply(self.change('remove'))
+        self.assertEqual(self.apply(self.change('remove')), ['21.12.2026: „Old“ aus dem Trainingskalender entfernt.'])
         self.assertEqual(self.g.writes,[('remove',11)])
         self.assertEqual(self.l['old']['dates'],{})
     def test_move(self):
-        self.apply(self.change('move',new_date=NEW))
+        self.assertEqual(self.apply(self.change('move',new_date=NEW)), ['„Old“ vom 21.12.2026 auf den 22.12.2026 verschoben.'])
         self.assertEqual(self.l['old']['dates'],{NEW:'scheduled'})
         self.assertEqual(self.g.writes,[('move',11)])
     def test_replace(self):
-        self.apply(self.change('replace',workout=WORKOUT))
+        self.assertEqual(self.apply(self.change('replace',workout=WORKOUT)), ['21.12.2026: „Old“ durch „New“ ersetzt.'])
         self.assertEqual(self.g.writes,[('upload',43),('schedule',43),('remove',11)])
         self.assertEqual(self.l['old']['dates'],{})
         self.assertEqual(self.g.rows[0]['workout']['workoutId'],43)
     def test_add(self):
         c=validate_changes({'schema_version':2,'changes':[{'op':'add','workout':WORKOUT}]},TODAY)
-        self.apply(c)
+        self.assertEqual(self.apply(c), ['21.12.2026: „New“ zum Trainingskalender hinzugefügt.'])
         self.assertEqual(self.g.writes,[('upload',43),('schedule',43)])
     def test_protected(self):
         self.g.rows[0]['trainingPlanId']=1
@@ -83,7 +83,8 @@ class CalendarTests(unittest.TestCase):
     def test_uncertain_replace_preserves_old(self):
         self.g.schedule_workout=Mock(side_effect=TimeoutError)
         c=self.change('replace',workout=WORKOUT)
-        self.apply(c)
+        messages=self.apply(c)
+        self.assertTrue(messages[0].startswith('Ersetzen: unklar'))
         self.assertEqual(self.g.writes,[('upload',43)])
         self.assertEqual(self.g.rows[0]['workoutScheduleId'],11)
         self.assertEqual(next(iter(self.l[JOURNAL].values()))['state'],'pending')

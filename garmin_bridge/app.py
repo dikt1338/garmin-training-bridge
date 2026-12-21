@@ -75,7 +75,7 @@ def page(message='', detail=''):
     status='Sitzung vorhanden' if connected else 'Nicht angemeldet'
     account=form('check','<button class="secondary">Verbindung testen</button>') if connected else ''
     return f'''<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Garmin Training Bridge</title><style>{CSS}</style></head><body><main>
-<header><div><h1>Garmin Training Bridge</h1><small>Home Assistant · 0.3.2</small></div><span class="pill">{status}</span></header>
+<header><div><h1>Garmin Training Bridge</h1><small>Home Assistant · 0.3.3</small></div><span class="pill">{status}</span></header>
 <nav aria-label="Navigation"><a href="#import">Import</a><a href="#export">Export</a><a href="#konto">Konto &amp; Protokoll</a></nav>
 {f'<div class="status" role="status">{escape(message)}</div>' if message else ''}{detail}
 <section id="import"><h2>Training importieren</h2><p class="muted">Neue Trainings und Kalenderänderungen. Die Datei wird automatisch erkannt und vor dem Schreiben angezeigt.</p>{form('preview','<label>JSON-Datei<input type="file" name="file" accept=".json,application/json" required></label><button>Vorschau öffnen</button>',True)}<div class="actions"><a href="example">Beispiel Rad</a><a href="example-run">Beispiel Lauf</a></div></section>

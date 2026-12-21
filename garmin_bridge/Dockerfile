@@ -1,6 +1,6 @@
 ARG BUILD_FROM=python:3.13-slim-bookworm
 FROM ${BUILD_FROM}
-LABEL io.hass.name="Garmin Training Bridge" io.hass.description="Garmin workout import and training export" io.hass.version="0.3.2" io.hass.type="addon" io.hass.arch="amd64|aarch64"
+LABEL io.hass.name="Garmin Training Bridge" io.hass.description="Garmin workout import and training export" io.hass.version="0.3.3" io.hass.type="addon" io.hass.arch="amd64|aarch64"
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

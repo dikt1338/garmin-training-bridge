@@ -124,8 +124,10 @@ def import_plan(client, items, ledger, save, builder=build_workout):
     results = []
     for w in items:
         key = workout_key(w)
-        label = f"{w['name']} ({w['date'] or 'Bibliothek'})"
+        day_label = date.fromisoformat(w['date']).strftime('%d.%m.%Y') if w['date'] else None
+        label = f"{day_label}: „{w['name']}“" if day_label else f"„{w['name']}“"
         entry = ledger.get(key)
+        already_exists = entry is not None
         if entry is None:
             try:
                 payload = builder(w)
@@ -149,11 +151,11 @@ def import_plan(client, items, ledger, save, builder=build_workout):
             break
         day = w['date']
         if day is None:
-            results.append(f"{label}: Bibliothek, ID {entry['id']}.")
+            results.append(f"{label} ist bereits in der Trainingsbibliothek vorhanden." if already_exists else f"{label} wurde in der Trainingsbibliothek gespeichert.")
             continue
         state = entry['dates'].get(day)
         if state == 'scheduled':
-            results.append(f'{label}: bereits eingeplant, übersprungen.')
+            results.append(f'{label} ist bereits im Trainingskalender vorhanden. Keine Änderung.')
             continue
         if state == 'pending':
             results.append(f'{label}: frühere Terminierung unklar; Garmin prüfen.')
@@ -164,7 +166,7 @@ def import_plan(client, items, ledger, save, builder=build_workout):
             client.schedule_workout(entry['id'], day)
             entry['dates'][day] = 'scheduled'
             save()
-            results.append(f'{label}: eingeplant.')
+            results.append(f'{label} zum Trainingskalender hinzugefügt.')
         except Exception as exc:
             results.append(f'{label}: Terminierung unklar ({type(exc).__name__}); Garmin prüfen.')
             break
